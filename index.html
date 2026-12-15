@@ -90,8 +90,10 @@ const dl=s=>{const d=ld(s);return['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][d.g
 const newId=()=>'p'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 
 // ---------- state (all on this phone) ----------
-const DEFCFG={fx:{USD:1,HKD:0.1285,CNY:0.1405},people:["GF"],active:{on:true,trip:"Asia Dec 2026",cur:"HKD",among:["Me"]}};
+const DEFCFG={fx:{USD:1,HKD:0.1285,CNY:0.1492},people:["GF"],active:{on:true,trip:"Asia Dec 2026",cur:"HKD",among:["Me"]}};
 let S=load();
+// 2026-12-15: CNY rate changed 0.1405 -> 0.1492 (market rate that day) at Al's request; existing CNY entries at the old rate move to the new one.
+(()=>{const fx=S.cfg&&S.cfg.fx;if(fx&&fx.CNY===0.1405){fx.CNY=0.1492;for(const t of Object.values(S.tx))if(t.cur==='CNY'&&t.rate===0.1405){t.rate=0.1492;t.usd=r2(t.amt*0.1492);t.u=Date.now();t.p=1}localStorage.setItem(KEY,JSON.stringify(S))}})();
 function load(){try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&s.tx)return{del:{},cfg:{},base:0,...s}}catch(e){}return{tx:{},del:{},cfg:structuredClone(DEFCFG),base:0}}
 function persist(){try{localStorage.setItem(KEY,JSON.stringify(S));return true}catch(e){toast('Could not save on this phone: storage is full or blocked.');return false}}
 const cfg=()=>({...DEFCFG,...S.cfg,fx:{...DEFCFG.fx,...(S.cfg.fx||{})},active:{...DEFCFG.active,...(S.cfg.active||{})}});
