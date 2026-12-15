@@ -230,6 +230,9 @@ const V={
  settings(){const c=cfg(),a=c.active;return`<h2>Travel mode</h2><p class="hint">While on, quick adds are tagged to this trip and use this currency and split by default. The chips under the add box switch these too.</p>
   <div class="row"><label style="flex:1 1 100%">Trip name<input id="at" value="${esc(a.trip)}"></label></div>
   <div class="row"><label>Split with (comma separated, blank = just me)<input id="aw" value="${esc(a.among.filter(x=>x!=='Me').join(', '))}"></label></div>
+  <h2>Refresh</h2><p class="hint">When you have a connection, this pulls today's exchange rates and installs any app update. Entries you've already logged keep their rate.</p>
+  <button class="pri" id="rf" style="width:100%">Refresh rates and app</button>
+  <p class="hint">Rates ${c.fxAt?'as of '+esc(c.fxAt):'not refreshed yet'} · app version ${APPV}</p>
   <h2>Exchange rates</h2><p class="hint">USD per 1 unit. Each entry keeps the rate it was saved with. Set these to your card's rate.</p>
   <div class="row">${Object.keys(c.fx).filter(x=>x!=='USD').map(k=>`<label>${esc(k)}<input type="number" inputmode="decimal" step="0.0001" data-fx="${esc(k)}" value="${c.fx[k]}"></label>`).join('')}</div>
   <h2>People you split with</h2><input id="ppl" value="${esc(c.people.join(', '))}">
@@ -253,7 +256,7 @@ const B={
   $('#sh')&&($('#sh').onclick=()=>navigator.share({title:'Spend sync',text:exportCode()}).catch(()=>{}));
   $('#imp').onclick=async()=>{try{const r=await importCode($('#in').value);toast(r)}catch(e){toast(esc(e.message))}};
   $('#bk').onclick=()=>{const blob=new Blob([backupCode()],{type:'text/plain'}),u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download='spend-backup-'+today()+'.txt';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),2000)}},
- settings(){$('#sv').onclick=()=>{const c=cfg(),fx={...c.fx};document.querySelectorAll('[data-fx]').forEach(i=>{if(+i.value>0)fx[i.dataset.fx]=+i.value});
+ settings(){$('#rf').onclick=refreshAll;$('#sv').onclick=()=>{const c=cfg(),fx={...c.fx};document.querySelectorAll('[data-fx]').forEach(i=>{if(+i.value>0)fx[i.dataset.fx]=+i.value});
   const w=$('#aw').value.split(',').map(s=>s.trim()).filter(Boolean),ppl=[...new Set([...$('#ppl').value.split(',').map(s=>s.trim()).filter(Boolean),...w])];
   S.cfg={...S.cfg,fx,people:ppl,active:{...c.active,trip:$('#at').value.trim()||'Trip',among:['Me',...w]}};persist();render();toast('Settings saved.')}}};
 document.addEventListener('click',e=>{const b=e.target.closest('.mode button');if(!b)return;const c=cfg(),a={...c.active};
@@ -288,6 +291,20 @@ addEventListener('online',net);addEventListener('offline',net);net();
 addEventListener('hashchange',render);
 if('serviceWorker'in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 (async()=>{try{if(navigator.storage&&navigator.storage.persist){const p=await navigator.storage.persisted()||await navigator.storage.persist();storageNote=p?'protected from automatic cleanup':'may be cleared if the phone runs low on space; keep a backup'}else storageNote='local'}catch(e){storageNote='local'}if(route()==='settings')render()})();
+// ---------- refresh rates + app update (online only) ----------
+const APPV='2026-12-15.2';
+const RATE_SRC=[['https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.json',j=>({d:j.date,r:j.usd})],
+ ['https://latest.currency-api.pages.dev/v1/currencies/usd.json',j=>({d:j.date,r:j.usd})],
+ ['https://open.er-api.com/v6/latest/USD',j=>({d:(j.time_last_update_utc||'').slice(5,16),r:Object.fromEntries(Object.entries(j.rates||{}).map(([k,v])=>[k.toLowerCase(),v]))})]];
+async function getRates(){for(const[u,f]of RATE_SRC){try{const ctl=new AbortController(),tm=setTimeout(()=>ctl.abort(),8000);const res=await fetch(u,{cache:'no-store',signal:ctl.signal});clearTimeout(tm);if(!res.ok)continue;const{d,r}=f(await res.json());if(r&&r.cny>0&&r.hkd>0)return{d,r}}catch(e){}}return null}
+async function updateApp(){if(!('serviceWorker'in navigator))return'none';const reg=await navigator.serviceWorker.getRegistration();if(!reg)return'none';await reg.update();const nw=reg.installing||reg.waiting;if(!nw)return'current';
+ await new Promise(res=>{const done=()=>res();navigator.serviceWorker.addEventListener('controllerchange',done,{once:true});setTimeout(done,10000)});return'updated'}
+async function refreshAll(){const b=$('#rf');if(!navigator.onLine){toast('No connection right now. Try again when you’re online.');return}b.disabled=true;b.textContent='Refreshing…';const msg=[];
+ const x=await getRates();if(x){const fx={...cfg().fx};const keys=Object.keys(fx).filter(k=>k!=='USD');for(const k of keys){const v=x.r[k.toLowerCase()];if(v>0)fx[k]=Math.round(1/v*10000)/10000}S.cfg={...S.cfg,fx,fxAt:x.d||today()};persist();msg.push('Rates updated: '+keys.map(k=>`1 ${k} = $${fx[k]}`).join(', '))}else msg.push('Couldn’t reach a rate service, so rates are unchanged');
+ let u='none';try{u=await updateApp()}catch(e){}
+ if(u==='updated'){sessionStorage.setItem('spend.msg',msg.join('. ')+'. App updated.');location.reload();return}
+ msg.push(u==='current'?'app is up to date':'app update check unavailable');b.disabled=false;b.textContent='Refresh rates and app';render();toast(esc(msg.join('. '))+'.')}
+(()=>{const m=sessionStorage.getItem('spend.msg');if(m){sessionStorage.setItem('spend.msg','');if(m)setTimeout(()=>toast(esc(m)),300)}})();
 render();fromLink();
 </script>
 </body>
