@@ -66,7 +66,7 @@ dialog::backdrop{background:#0008}
 <body>
 <header>
  <div class="hrow"><h1>Spend</h1><span class="off" id="net"></span></div>
- <form class="quick" id="qf"><input id="q" autocomplete="off" autocapitalize="off" enterkeyhint="done" placeholder="85 hkd dim sum split gf"><button class="pri" aria-label="Add">Add</button></form>
+ <form class="quick" id="qf"><input id="q" autocomplete="off" autocapitalize="off" enterkeyhint="done" placeholder="85 hkd dim sum split karina"><button class="pri" aria-label="Add">Add</button></form>
  <div class="mode" id="mode"></div>
 </header>
 <main id="view"></main>
@@ -90,12 +90,18 @@ const dl=s=>{const d=ld(s);return['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][d.g
 const newId=()=>'p'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 
 // ---------- state (all on this phone) ----------
-const DEFCFG={fx:{USD:1,HKD:0.1285,CNY:0.1492},people:["GF","Anthony","Derek"],active:{on:true,trip:"Asia Dec 2026",cur:"HKD",among:["Me"]}};
+const DEFCFG={fx:{USD:1,HKD:0.1285,CNY:0.1492},people:["Karina","Anthony","Derek"],active:{on:true,trip:"Asia Dec 2026",cur:"HKD",among:["Me"]}};
 let S=load();
+// 2026-12-21: Al asked to rename "GF" to "Karina" everywhere. Runs on every save, so old codes or backups that still say GF are fixed as they load.
+function renGF(){const R=x=>x==='GF'?'Karina':x,L=a=>Array.isArray(a)?[...new Set(a.map(R))]:a,c=S.cfg||{};
+ if(c.people)c.people=L(c.people);if(c.active&&c.active.among)c.active.among=L(c.active.among);
+ for(const t of Object.values(S.tx||{})){if(t.paid)t.paid=R(t.paid);if(t.among)t.among=L(t.among);if(t.done)t.done=L(t.done);
+  for(const k of['desc','note'])if(typeof t[k]==='string'&&/\bgf\b/i.test(t[k]))t[k]=t[k].replace(/\bgf\b/gi,'Karina')}}
+renGF();
 // 2026-12-15: CNY rate changed 0.1405 -> 0.1492 (market rate that day) at Al's request; existing CNY entries at the old rate move to the new one.
 (()=>{const fx=S.cfg&&S.cfg.fx;if(fx&&fx.CNY===0.1405){fx.CNY=0.1492;for(const t of Object.values(S.tx))if(t.cur==='CNY'&&t.rate===0.1405){t.rate=0.1492;t.usd=r2(t.amt*0.1492);t.u=Date.now();t.p=1}localStorage.setItem(KEY,JSON.stringify(S))}})();
 function load(){try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&s.tx)return{del:{},cfg:{},base:0,...s}}catch(e){}return{tx:{},del:{},cfg:structuredClone(DEFCFG),base:0}}
-function persist(){try{localStorage.setItem(KEY,JSON.stringify(S));return true}catch(e){toast('Could not save on this phone: storage is full or blocked.');return false}}
+function persist(){renGF();try{localStorage.setItem(KEY,JSON.stringify(S));return true}catch(e){toast('Could not save on this phone: storage is full or blocked.');return false}}
 const cfg=()=>({...DEFCFG,...S.cfg,fx:{...DEFCFG.fx,...(S.cfg.fx||{})},active:{...DEFCFG.active,...(S.cfg.active||{})}});
 const TX=()=>Object.values(S.tx);
 const among=t=>Array.isArray(t.among)&&t.among.length?t.among:['Me'];
@@ -121,7 +127,7 @@ function guess(desc,k){if(k==='inc')return/reimb|split|venmo|zelle|paid back|pay
 
 // ---------- notes-style quick add ----------
 function parse(raw){const c=cfg(),a=c.active;let s=' '+raw.replace(/\s+/g,' ')+' ',d=today(),trip=a.on?a.trip:'',cur=a.on?a.cur:'USD',k='exp',am=null,paid='Me',note='';
- const ppl=people().filter(p=>p!=='Me'),norm=n=>ppl.find(p=>p.toLowerCase()===n.toLowerCase())||(n.length<=3?n.toUpperCase():n[0].toUpperCase()+n.slice(1));
+ const ppl=people().filter(p=>p!=='Me'),norm=n=>/^gf$/i.test(n)?'Karina':ppl.find(p=>p.toLowerCase()===n.toLowerCase())||(n.length<=3?n.toUpperCase():n[0].toUpperCase()+n.slice(1));
  const nameRe='([a-z][\\w.]*(?:\\s*(?:,|&|\\+|and)\\s*[a-z][\\w.]*)*)';
  const dm=s.match(/\s(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?(?=\s)/);if(dm){const y=dm[3]?(+dm[3]<100?2000+ +dm[3]:+dm[3]):new Date().getFullYear();d=y+'-'+String(dm[1]).padStart(2,'0')+'-'+String(dm[2]).padStart(2,'0');s=s.replace(dm[0],' ')}
  if(/\syesterday\s/i.test(s)){const x=new Date();x.setDate(x.getDate()-1);d=x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0');s=s.replace(/\syesterday\s/i,' ')}
@@ -140,7 +146,7 @@ function parse(raw){const c=cfg(),a=c.active;let s=' '+raw.replace(/\s+/g,' ')+'
  if(m&&!/^(i|me|already)$/i.test(m[1])){paid=norm(m[1]);s=s.replace(m[0],' ')}
  m=k==='inc'?null:s.match(new RegExp('\\ssplit(?:\\s(?:with|w/?))?\\s'+nameRe+'(?=\\s)','i'));
  if(m){among=['Me',...m[1].split(/\s*(?:,|&|\+|\band\b)\s*/i).filter(Boolean).map(norm)];s=s.replace(m[0],' ')}
- else if(k!=='inc'&&/\ssplit\s/i.test(s)){among=a.on&&a.among.length>1?a.among:['Me',ppl[0]||'GF'];s=s.replace(/\ssplit\s/i,' ')}
+ else if(k!=='inc'&&/\ssplit\s/i.test(s)){among=a.on&&a.among.length>1?a.among:['Me',ppl[0]||'Karina'];s=s.replace(/\ssplit\s/i,' ')}
  m=k==='inc'?null:s.match(new RegExp('\\s(?:reimb|owes(?: me)?|pays? (?:me )?back)\\s'+one+'(?=\\s)','i'))||s.match(new RegExp('\\s'+one+'\\s(?:owes(?: me)?|pays? (?:me )?back|reimb)(?=\\s)','i'));
  if(m){among=[norm(m[1])];s=s.replace(m[0],' ');note='Paying me back'}
  if(among&&paid!=='Me'&&among.includes('Me'))among=[...among,paid];
@@ -197,7 +203,7 @@ function item(t){const d=debts(t),me=d.filter(x=>x.to==='Me').reduce((s,x)=>s+x.
  <div class="a">${t.k==='inc'?'+':''}${fc(t.amt,t.cur)}${t.cur!=='USD'?`<div class="d">${fm(t.usd)}</div>`:''}</div></div>`}
 let showN=40;
 const V={
- recent(){const L=TX().sort((a,b)=>b.d.localeCompare(a.d)||(b.ts||0)-(a.ts||0));if(!L.length)return`<p class="empty">No entries yet. Type one above, like “85 hkd dim sum split gf”, or load your data on the Sync tab.</p>`;
+ recent(){const L=TX().sort((a,b)=>b.d.localeCompare(a.d)||(b.ts||0)-(a.ts||0));if(!L.length)return`<p class="empty">No entries yet. Type one above, like “85 hkd dim sum split karina”, or load your data on the Sync tab.</p>`;
   const td=today(),mo=td.slice(0,7),E=L.filter(t=>t.k!=='inc'),day=E.filter(t=>t.d===td).reduce((s,t)=>s+share(t),0),mon=E.filter(t=>t.d.startsWith(mo)).reduce((s,t)=>s+share(t),0);
   const by={};for(const t of L.slice(0,showN))(by[t.d]=by[t.d]||[]).push(t);
   return`<div class="figs"><div class="fig"><span>Today, my share</span><b>${fm(day)}</b></div><div class="fig"><span>${MON[+mo.slice(5)-1]} so far</span><b>${fm(mon)}</b></div></div>
@@ -240,12 +246,12 @@ const V={
   <p style="margin-top:16px"><button class="pri" id="sv" style="width:100%">Save settings</button></p>
   <h2>Quick add cheat sheet</h2><table>
   <tr><td>85 hkd dim sum</td><td class="hint">HK$85, Food</td></tr>
-  <tr><td>¥120 hotpot split gf</td><td class="hint">CNY, half each</td></tr>
-  <tr><td>60 taxi gf paid</td><td class="hint">GF paid, split, you owe half</td></tr>
-  <tr><td>200 museum gf owes</td><td class="hint">GF pays you back in full</td></tr>
+  <tr><td>¥120 hotpot split karina</td><td class="hint">CNY, half each</td></tr>
+  <tr><td>60 taxi karina paid</td><td class="hint">Karina paid, split, you owe half</td></tr>
+  <tr><td>200 museum karina owes</td><td class="hint">Karina pays you back in full</td></tr>
   <tr><td>12/16 45 cny noodles</td><td class="hint">on a past date</td></tr>
   <tr><td>15 usd esim no trip</td><td class="hint">not tagged to the trip</td></tr>
-  <tr><td>+300 cny gf paid back</td><td class="hint">income</td></tr></table>
+  <tr><td>+300 cny karina paid back</td><td class="hint">income</td></tr></table>
   <p class="hint" style="margin-top:16px">${TX().length} entries on this phone · storage ${storageNote}</p>`}};
 let tripSel='',storageNote='checking…';
 function settle(bal){const cr=[],de=[];for(const[p,v]of Object.entries(bal)){if(v>0.005)cr.push([p,v]);else if(v<-0.005)de.push([p,-v])}cr.sort((a,b)=>b[1]-a[1]);de.sort((a,b)=>b[1]-a[1]);const out=[];let i=0,j=0;while(i<de.length&&j<cr.length){const m=Math.min(de[i][1],cr[j][1]);out.push([de[i][0],cr[j][0],m]);de[i][1]-=m;cr[j][1]-=m;if(de[i][1]<0.005)i++;if(cr[j][1]<0.005)j++}return out}
@@ -261,7 +267,7 @@ const B={
   const w=$('#aw').value.split(',').map(s=>s.trim()).filter(Boolean),ppl=[...new Set([...$('#ppl').value.split(',').map(s=>s.trim()).filter(Boolean),...w])];
   S.cfg={...S.cfg,fx,people:ppl,active:{...c.active,trip:$('#at').value.trim()||'Trip',among:['Me',...w]}};persist();render();toast('Settings saved.')}}};
 document.addEventListener('click',e=>{const b=e.target.closest('.mode button');if(!b)return;const c=cfg(),a={...c.active};
- if(b.dataset.cur)a.cur=b.dataset.cur;else if(b.dataset.mode==='trip')a.on=!a.on;else if(b.dataset.mode==='split')a.among=a.among.length>1?['Me']:['Me',c.people[0]||'GF'];
+ if(b.dataset.cur)a.cur=b.dataset.cur;else if(b.dataset.mode==='trip')a.on=!a.on;else if(b.dataset.mode==='split')a.among=a.among.length>1?['Me']:['Me',c.people[0]||'Karina'];
  S.cfg={...S.cfg,active:a};persist();render()});
 
 // ---------- sync codes ----------
@@ -293,9 +299,10 @@ addEventListener('hashchange',render);
 if('serviceWorker'in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 (async()=>{try{if(navigator.storage&&navigator.storage.persist){const p=await navigator.storage.persisted()||await navigator.storage.persist();storageNote=p?'protected from automatic cleanup':'may be cleared if the phone runs low on space; keep a backup'}else storageNote='local'}catch(e){storageNote='local'}if(route()==='settings')render()})();
 // 2026-12-19: Al added Anthony and Derek as people for the Asia trip.
+persist();
 (()=>{if(S.cfg.mig19)return;const ppl=S.cfg.people||[];S.cfg={...S.cfg,mig19:1,people:[...new Set([...ppl,'Anthony','Derek'])]};persist()})();
 // ---------- refresh rates + app update (online only) ----------
-const APPV='2026-12-19.1';
+const APPV='2026-12-21.1';
 const RATE_SRC=[['https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.json',j=>({d:j.date,r:j.usd})],
  ['https://latest.currency-api.pages.dev/v1/currencies/usd.json',j=>({d:j.date,r:j.usd})],
  ['https://open.er-api.com/v6/latest/USD',j=>({d:(j.time_last_update_utc||'').slice(5,16),r:Object.fromEntries(Object.entries(j.rates||{}).map(([k,v])=>[k.toLowerCase(),v]))})]];
