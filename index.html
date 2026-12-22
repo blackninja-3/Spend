@@ -106,8 +106,10 @@ const cfg=()=>({...DEFCFG,...S.cfg,fx:{...DEFCFG.fx,...(S.cfg.fx||{})},active:{.
 const TX=()=>Object.values(S.tx);
 const among=t=>Array.isArray(t.among)&&t.among.length?t.among:['Me'];
 const payer=t=>t.paid||'Me';
-const share=t=>t.k==='inc'?0:among(t).includes('Me')?t.usd/among(t).length:0;
-const debts=t=>{if(t.k==='inc')return[];const a=among(t),p=payer(t),s=t.usd/a.length,d=t.done||[];return a.filter(x=>x!==p&&!d.includes(x)).map(x=>({from:x,to:p,amt:s}))};
+const shSum=t=>t.sh?among(t).reduce((s,p)=>s+(+t.sh[p]||0),0):0;
+const portion=(t,p)=>{if(t.k==='inc'||!among(t).includes(p))return 0;const z=shSum(t);return z>0?t.usd*(+t.sh[p]||0)/z:t.usd/among(t).length};
+const share=t=>portion(t,'Me');
+const debts=t=>{if(t.k==='inc')return[];const a=among(t),p=payer(t),d=t.done||[];return a.filter(x=>x!==p&&!d.includes(x)).map(x=>({from:x,to:p,amt:portion(t,x)})).filter(x=>x.amt>0.004)};
 const pending=()=>TX().filter(t=>t.p).length+Object.keys(S.del).length;
 const trips=()=>[...new Set(TX().map(t=>t.trip).filter(Boolean))].sort();
 const people=()=>[...new Set(['Me',...cfg().people,...TX().flatMap(t=>[payer(t),...among(t)])])];
@@ -127,7 +129,7 @@ function guess(desc,k){if(k==='inc')return/reimb|split|venmo|zelle|paid back|pay
 
 // ---------- notes-style quick add ----------
 function parse(raw){const c=cfg(),a=c.active;let s=' '+raw.replace(/\s+/g,' ')+' ',d=today(),trip=a.on?a.trip:'',cur=a.on?a.cur:'USD',k='exp',am=null,paid='Me',note='';
- const ppl=people().filter(p=>p!=='Me'),norm=n=>/^gf$/i.test(n)?'Karina':ppl.find(p=>p.toLowerCase()===n.toLowerCase())||(n.length<=3?n.toUpperCase():n[0].toUpperCase()+n.slice(1));
+ const ppl=people().filter(p=>p!=='Me'),norm=n=>/^me$/i.test(n)?'Me':/^gf$/i.test(n)?'Karina':ppl.find(p=>p.toLowerCase()===n.toLowerCase())||(n.length<=3?n.toUpperCase():n[0].toUpperCase()+n.slice(1));
  const nameRe='([a-z][\\w.]*(?:\\s*(?:,|&|\\+|and)\\s*[a-z][\\w.]*)*)';
  const dm=s.match(/\s(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?(?=\s)/);if(dm){const y=dm[3]?(+dm[3]<100?2000+ +dm[3]:+dm[3]):new Date().getFullYear();d=y+'-'+String(dm[1]).padStart(2,'0')+'-'+String(dm[2]).padStart(2,'0');s=s.replace(dm[0],' ')}
  if(/\syesterday\s/i.test(s)){const x=new Date();x.setDate(x.getDate()-1);d=x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0');s=s.replace(/\syesterday\s/i,' ')}
@@ -144,18 +146,20 @@ function parse(raw){const c=cfg(),a=c.active;let s=' '+raw.replace(/\s+/g,' ')+'
  const one='([a-z][\\w.]*)';
  let m=k==='inc'?null:s.match(new RegExp('\\spaid by\\s'+one+'(?=\\s)','i'))||s.match(new RegExp('\\s'+one+'\\spaid(?=\\s)','i'));
  if(m&&!/^(i|me|already)$/i.test(m[1])){paid=norm(m[1]);s=s.replace(m[0],' ')}
- m=k==='inc'?null:s.match(new RegExp('\\ssplit(?:\\s(?:with|w/?))?\\s'+nameRe+'(?=\\s)','i'));
+ let sh=null;const cs=k==='inc'?null:s.match(/\ssplit(?:\s(?:with|w\/?))?((?:\s+[a-z][\w.]*\s*:?\s*\d+(?:\.\d+)?,?)+)(?=\s)/i);
+ if(cs){sh={};for(const[,n,v]of cs[1].matchAll(/([a-z][\w.]*)\s*:?\s*(\d+(?:\.\d+)?)/gi))sh[norm(n)]=(sh[norm(n)]||0)+ +v;among=Object.keys(sh);s=s.replace(cs[0],' ')}
+ m=cs||k==='inc'?null:s.match(new RegExp('\\ssplit(?:\\s(?:with|w/?))?\\s'+nameRe+'(?=\\s)','i'));
  if(m){among=['Me',...m[1].split(/\s*(?:,|&|\+|\band\b)\s*/i).filter(Boolean).map(norm)];s=s.replace(m[0],' ')}
- else if(k!=='inc'&&/\ssplit\s/i.test(s)){among=a.on&&a.among.length>1?a.among:['Me',ppl[0]||'Karina'];s=s.replace(/\ssplit\s/i,' ')}
+ else if(!cs&&k!=='inc'&&/\ssplit\s/i.test(s)){among=a.on&&a.among.length>1?a.among:['Me',ppl[0]||'Karina'];s=s.replace(/\ssplit\s/i,' ')}
  m=k==='inc'?null:s.match(new RegExp('\\s(?:reimb|owes(?: me)?|pays? (?:me )?back)\\s'+one+'(?=\\s)','i'))||s.match(new RegExp('\\s'+one+'\\s(?:owes(?: me)?|pays? (?:me )?back|reimb)(?=\\s)','i'));
  if(m){among=[norm(m[1])];s=s.replace(m[0],' ');note='Paying me back'}
- if(among&&paid!=='Me'&&among.includes('Me'))among=[...among,paid];
+ if(among&&!sh&&paid!=='Me'&&among.includes('Me'))among=[...among,paid];
  if(!among)among=paid!=='Me'?['Me',paid]:(k==='exp'&&a.on?a.among:['Me']);
- const amm=s.match(/\$?(\d[\d,]*(?:\.\d+)?)/);if(!amm)return null;am=parseFloat(amm[1].replace(/,/g,''));
- const desc=(s.replace(amm[0],' ').replace(/\s+/g,' ').trim()||'Expense').replace(/^./,x=>x.toUpperCase());
- const t=mk({id:newId(),k,d,amt:am,cur,desc,cat:guess(desc,k),trip,paid,among:k==='inc'?['Me']:[...new Set(among)]});if(note)t.note=note;return t}
+ const amm=s.match(/\$?(\d[\d,]*(?:\.\d+)?)/);if(amm)am=parseFloat(amm[1].replace(/,/g,''));else if(sh)am=r2(Object.values(sh).reduce((x,y)=>x+y,0));else return null;
+ const desc=(s.replace(amm?amm[0]:'',' ').replace(/\s+/g,' ').trim()||'Expense').replace(/^./,x=>x.toUpperCase());
+ const t=mk({id:newId(),k,d,amt:am,cur,desc,cat:guess(desc,k),trip,paid,among:k==='inc'?['Me']:[...new Set(among)]});if(note)t.note=note;if(sh&&k!=='inc')t.sh=sh;return t}
 function preview(){const v=$('#q').value.trim(),t=v&&parse(v);$('#qp')&&($('#qp').innerHTML=t?describe(t):v?'Start with an amount, like “85 dim sum”.':'')}
-function describe(t){return`${esc(t.desc)} · <b>${fc(t.amt,t.cur)}</b>${t.cur!=='USD'?' ≈ '+fm(t.usd):''} · ${esc(t.cat)}${t.trip?' · '+esc(t.trip):''}${among(t).length>1||payer(t)!=='Me'||!among(t).includes('Me')?' · '+(payer(t)!=='Me'?esc(payer(t))+' paid, ':'')+(among(t).includes('Me')?'split '+among(t).map(esc).join('/'):esc(among(t).join('/'))+' pays you back'):''}${t.d!==today()?' · '+dl(t.d):''}`}
+function describe(t){return`${esc(t.desc)} · <b>${fc(t.amt,t.cur)}</b>${t.cur!=='USD'?' ≈ '+fm(t.usd):''} · ${esc(t.cat)}${t.trip?' · '+esc(t.trip):''}${among(t).length>1||payer(t)!=='Me'||!among(t).includes('Me')?' · '+(payer(t)!=='Me'?esc(payer(t))+' paid, ':'')+(among(t).includes('Me')?'split '+(shSum(t)?among(t).map(p=>esc(p)+' '+fc(t.sh[p]||0,t.cur)).join(', '):among(t).map(esc).join('/')):esc(among(t).join('/'))+' pays you back'):''}${t.d!==today()?' · '+dl(t.d):''}`}
 $('#q').addEventListener('input',preview);
 $('#qf').onsubmit=e=>{e.preventDefault();const raw=$('#q').value.trim();if(!raw)return;const t=parse(raw);if(!t){toast('Start with an amount, like “85 dim sum”.');return}
  put(t);$('#q').value='';preview();toast('Added '+describe(t),[['Edit',()=>openEd(S.tx[t.id])],['Undo',()=>{delete S.tx[t.id];persist();render()}]])};
@@ -172,19 +176,29 @@ function openEd(t){const c=cfg(),a=c.active,isNew=!t;t=t||{k:'exp',d:today(),amt
  <label>Category<select name="cat"></select></label>
  <label>Trip<input name="trip" list="tl" value="${esc(t.trip)}" placeholder="None"><datalist id="tl">${trips().map(x=>`<option value="${esc(x)}">`).join('')}</datalist></label>
  <label class="full xo">Paid by<select name="paid">${ppl.map(p=>`<option${p===payer(t)?' selected':''}>${esc(p)}</option>`).join('')}</select></label>
- <div class="full xo"><div class="hint" style="margin:0 0 6px">Split equally between (untick Me if they pay you back in full)</div><div class="chips" id="ch">${ppl.map(p=>`<label><input type="checkbox" name="among" value="${esc(p)}"${am.includes(p)?' checked':''}>${esc(p)}</label>`).join('')}</div></div>
+ <div class="full xo"><div class="hint" style="margin:0 0 6px">Split between (untick Me if they pay you back in full)</div><div class="chips" id="ch">${ppl.map(p=>`<label><input type="checkbox" name="among" value="${esc(p)}"${am.includes(p)?' checked':''}>${esc(p)}</label>`).join('')}</div>
+ <div class="chips" style="margin-top:8px"><label><input type="radio" name="sm" value="eq"${shSum(t)?'':' checked'}>Equal shares</label><label><input type="radio" name="sm" value="cu"${shSum(t)?' checked':''}>Custom amounts</label></div>
+ <div id="cu" class="form" style="margin-top:8px"></div></div>
  <label class="full">Note<input name="note" value="${esc(t.note||'')}"></label></div>
  <p class="hint" id="pv"></p>
  <div class="acts"><div>${isNew?'':'<button type="button" class="ghost" id="dl">Delete</button>'}</div><div style="display:flex;gap:8px"><button type="button" class="ghost" id="cx">Cancel</button><button class="pri" value="save">Save</button></div></div>`;
  const f=$('#ef');f.k.value=t.k;
  const cats=()=>{const l=f.k.value==='inc'?INC:EXP;f.cat.innerHTML=l.map(x=>`<option>${esc(x)}</option>`).join('');f.cat.value=l.includes(t.cat)?t.cat:(t.desc?guess(t.desc,f.k.value):l[0]);document.querySelectorAll('.xo').forEach(x=>x.hidden=f.k.value==='inc')};cats();
- const pv=()=>{const amt=+f.amt.value||0,r=f.cur.value===t.cur&&t.rate?t.rate:(c.fx[f.cur.value]||1),usd=amt*r,n=f.querySelectorAll('[name=among]:checked').length||1;$('#pv').textContent=(f.cur.value!=='USD'?`≈ ${fm(usd)} at ${r} USD per ${f.cur.value}. `:'')+(f.k.value==='exp'&&n>1?`Each share ${fm(usd/n)}.`:'')};
+ const chk=()=>[...f.querySelectorAll('[name=among]:checked')].map(x=>x.value),cust=()=>f.sm.value==='cu'&&f.k.value==='exp';
+ let shv={...(t.sh||{})};
+ const cuDraw=()=>{const box=$('#cu');if(!cust()){box.innerHTML='';return}box.innerHTML=chk().map(p=>`<label>${esc(p)} (${esc(f.cur.value)})<input type="number" inputmode="decimal" step="0.01" min="0" data-sh="${esc(p)}" value="${shv[p]??''}"></label>`).join('')};
+ const pv=()=>{const amt=+f.amt.value||0,r=f.cur.value===t.cur&&t.rate?t.rate:(c.fx[f.cur.value]||1),usd=amt*r,al=chk(),n=al.length||1;let x='';
+  if(f.k.value==='exp'&&cust()){f.querySelectorAll('[data-sh]').forEach(i=>shv[i.dataset.sh]=i.value===''?'':+i.value);const z=al.reduce((s,p)=>s+(+shv[p]||0),0);
+   if(z>0){const d=amt-z;x=al.map(p=>`${p} ${fm(usd*(+shv[p]||0)/z)}`).join(', ')+'. '+(Math.abs(d)<0.005?'Adds up to the total.':d>0?`${fc(r2(d),f.cur.value)} not assigned (tax, tip, shared dishes) is spread in proportion.`:`That's ${fc(r2(-d),f.cur.value)} more than the total, so each share is scaled down.`)}else x='Type what each person ordered.'}
+  else if(f.k.value==='exp'&&n>1)x=`Each share ${fm(usd/n)}.`;
+  $('#pv').textContent=(f.cur.value!=='USD'?`≈ ${fm(usd)} at ${r} USD per ${f.cur.value}. `:'')+x};
+ f.addEventListener('change',e=>{if(e.target.name==='among'||e.target.name==='sm'||e.target.name==='cur'||e.target.name==='k'){pv();cuDraw();pv()}});cuDraw();
  f.oninput=pv;f.k.onchange=cats;pv();
  $('#cx').onclick=()=>$('#dlg').close();
  if(!isNew)$('#dl').onclick=()=>{$('#dlg').close();const old={...t};remove(t);toast('Deleted '+esc(old.desc),[['Undo',()=>{delete S.del[old.id];put(old)}]])};
  f.onsubmit=e=>{e.preventDefault();const k=f.k.value;let al=[...f.querySelectorAll('[name=among]:checked')].map(x=>x.value);if(!al.length)al=['Me'];
   const n=mk({...t,id:t.id||newId(),k,d:f.d.value,amt:+f.amt.value,cur:f.cur.value,keepRate:f.cur.value===t.cur,desc:f.desc.value.trim(),cat:f.cat.value,trip:f.trip.value.trim(),paid:k==='inc'?'Me':f.paid.value,among:k==='inc'?['Me']:al,note:f.note.value.trim()});
-  if(!n.note)delete n.note;$('#dlg').close();put(n)};
+  if(!n.note)delete n.note;delete n.sh;if(cust()){const o={};for(const p of al)o[p]=+shv[p]||0;if(Object.values(o).some(v=>v>0))n.sh=o}$('#dlg').close();put(n)};
  $('#dlg').showModal()}
 
 // ---------- views ----------
@@ -199,7 +213,7 @@ function render(){const r=route(),pc=pending();
  $('#view').innerHTML=V[r]();B[r]&&B[r]();
  document.querySelectorAll('[data-id]').forEach(el=>el.onclick=()=>{const t=S.tx[el.dataset.id];if(t)openEd(t)})}
 function item(t){const d=debts(t),me=d.filter(x=>x.to==='Me').reduce((s,x)=>s+x.amt,0),iowe=d.filter(x=>x.from==='Me').reduce((s,x)=>s+x.amt,0);
- return`<div class="it" data-id="${esc(t.id)}"><div>${esc(t.desc)}<div>${t.trip?`<span class="tag t">${esc(t.trip)}</span>`:''}<span class="tag">${esc(t.cat)}</span>${among(t).length>1||payer(t)!=='Me'?`<span class="tag">${payer(t)!=='Me'?esc(payer(t))+' paid, ':''}split ${among(t).map(esc).join('/')}</span>`:''}${me>0.004?`<span class="tag o">owed ${fm(me)}</span>`:''}${iowe>0.004?`<span class="tag o">you owe ${fm(iowe)}</span>`:''}${t.p?'<span class="tag p">not synced</span>':''}</div></div>
+ return`<div class="it" data-id="${esc(t.id)}"><div>${esc(t.desc)}<div>${t.trip?`<span class="tag t">${esc(t.trip)}</span>`:''}<span class="tag">${esc(t.cat)}</span>${among(t).length>1||payer(t)!=='Me'?`<span class="tag">${payer(t)!=='Me'?esc(payer(t))+' paid, ':''}split ${shSum(t)?among(t).map(p=>esc(p)+' '+fc(t.sh[p]||0,t.cur)).join(', '):among(t).map(esc).join('/')}</span>`:''}${me>0.004?`<span class="tag o">owed ${fm(me)}</span>`:''}${iowe>0.004?`<span class="tag o">you owe ${fm(iowe)}</span>`:''}${t.p?'<span class="tag p">not synced</span>':''}</div></div>
  <div class="a">${t.k==='inc'?'+':''}${fc(t.amt,t.cur)}${t.cur!=='USD'?`<div class="d">${fm(t.usd)}</div>`:''}</div></div>`}
 let showN=40;
 const V={
@@ -248,6 +262,8 @@ const V={
   <tr><td>85 hkd dim sum</td><td class="hint">HK$85, Food</td></tr>
   <tr><td>¥120 hotpot split karina</td><td class="hint">CNY, half each</td></tr>
   <tr><td>60 taxi karina paid</td><td class="hint">Karina paid, split, you owe half</td></tr>
+  <tr><td>split me 70 karina 50 derek 100 hotpot</td><td class="hint">custom amounts, total ¥220</td></tr>
+  <tr><td>240 hotpot split me 70 karina 50</td><td class="hint">extra ¥120 spread in proportion</td></tr>
   <tr><td>200 museum karina owes</td><td class="hint">Karina pays you back in full</td></tr>
   <tr><td>12/16 45 cny noodles</td><td class="hint">on a past date</td></tr>
   <tr><td>15 usd esim no trip</td><td class="hint">not tagged to the trip</td></tr>
@@ -302,7 +318,7 @@ if('serviceWorker'in navigator&&location.protocol!=='file:')navigator.serviceWor
 persist();
 (()=>{if(S.cfg.mig19)return;const ppl=S.cfg.people||[];S.cfg={...S.cfg,mig19:1,people:[...new Set([...ppl,'Anthony','Derek'])]};persist()})();
 // ---------- refresh rates + app update (online only) ----------
-const APPV='2026-12-21.1';
+const APPV='2026-12-22.1';
 const RATE_SRC=[['https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.json',j=>({d:j.date,r:j.usd})],
  ['https://latest.currency-api.pages.dev/v1/currencies/usd.json',j=>({d:j.date,r:j.usd})],
  ['https://open.er-api.com/v6/latest/USD',j=>({d:(j.time_last_update_utc||'').slice(5,16),r:Object.fromEntries(Object.entries(j.rates||{}).map(([k,v])=>[k.toLowerCase(),v]))})]];
