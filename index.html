@@ -91,7 +91,7 @@ const newId=()=>'p'+Date.now().toString(36)+Math.random().toString(36).slice(2,6
 
 // ---------- state (all on this phone) ----------
 const DEFCFG={fx:{USD:1,HKD:0.1285,CNY:0.1492},people:["Karina","Anthony","Derek"],active:{on:true,trip:"Asia Dec 2026",cur:"HKD",among:["Me"]}};
-let S=load();
+let S=load(),RAW=localStorage.getItem(KEY);
 // 2026-12-21: Al asked to rename "GF" to "Karina" everywhere. Runs on every save, so old codes or backups that still say GF are fixed as they load.
 function renGF(){const R=x=>x==='GF'?'Karina':x,L=a=>Array.isArray(a)?[...new Set(a.map(R))]:a,c=S.cfg||{};
  if(c.people)c.people=L(c.people);if(c.active&&c.active.among)c.active.among=L(c.active.among);
@@ -101,7 +101,10 @@ renGF();
 // 2026-12-15: CNY rate changed 0.1405 -> 0.1492 (market rate that day) at Al's request; existing CNY entries at the old rate move to the new one.
 (()=>{const fx=S.cfg&&S.cfg.fx;if(fx&&fx.CNY===0.1405){fx.CNY=0.1492;for(const t of Object.values(S.tx))if(t.cur==='CNY'&&t.rate===0.1405){t.rate=0.1492;t.usd=r2(t.amt*0.1492);t.u=Date.now();t.p=1}localStorage.setItem(KEY,JSON.stringify(S))}})();
 function load(){try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&s.tx)return{del:{},cfg:{},base:0,...s}}catch(e){}return{tx:{},del:{},cfg:structuredClone(DEFCFG),base:0}}
-function persist(){renGF();try{localStorage.setItem(KEY,JSON.stringify(S));return true}catch(e){toast('Could not save on this phone: storage is full or blocked.');return false}}
+function persist(){renGF();try{const r=JSON.stringify(S);localStorage.setItem(KEY,r);RAW=r;return true}catch(e){toast('Could not save on this phone: storage is full or blocked.');return false}}
+// Another open copy (installed app vs browser tab) may have saved newer data: pick it up instead of overwriting it.
+function fresh(){const r=localStorage.getItem(KEY);if(r&&r!==RAW){S=load();RAW=r;render()}}
+addEventListener('storage',e=>{if(e.key===KEY)fresh()});document.addEventListener('visibilitychange',()=>{if(!document.hidden)fresh()});addEventListener('pageshow',fresh);
 const cfg=()=>({...DEFCFG,...S.cfg,fx:{...DEFCFG.fx,...(S.cfg.fx||{})},active:{...DEFCFG.active,...(S.cfg.active||{})}});
 const TX=()=>Object.values(S.tx);
 const among=t=>Array.isArray(t.among)&&t.among.length?t.among:['Me'];
@@ -243,10 +246,11 @@ const V={
   <div class="row"><button class="pri" id="cp">Copy sync code</button>${navigator.share?'<button class="ghost" id="sh">Share…</button>':''}</div>
   <textarea id="out" readonly>${esc(pc?exportCode():'')}</textarea>
   <h2>Get from your tracker</h2>
-  <p class="hint">In the tracker, tap <b>Copy for phone app</b>, then paste here. Your unsynced phone changes are kept. Last loaded: ${esc(last)}.</p>
-  <textarea id="in" placeholder="Paste a SPEND-SYNC code"></textarea>
-  <div class="row"><button class="pri" id="imp">Load into phone</button></div>
-  <h2>Backup</h2><p class="hint">Data lives only on this phone. Save a backup file now and then; load it with the box above.</p>
+  <p class="hint">In the tracker, tap <b>Copy for phone app</b>, then tap <b>Paste and load</b> here. If copying doesn’t work, save the file in the tracker and use <b>Load from file</b>. Your unsynced phone changes are kept. Last loaded: ${esc(last)}.</p>
+  <div class="row"><button class="pri" id="pst">Paste and load</button><button class="ghost" id="fl">Load from file</button><input type="file" id="fi" hidden></div>
+  <textarea id="in" placeholder="Or paste a SPEND-SYNC code here"></textarea>
+  <div class="row"><button class="ghost" id="imp">Load code from this box</button></div>
+  <h2>Backup</h2><p class="hint">Data lives only on this phone. Save a backup file now and then; load it with Load from file above.</p>
   <div class="row"><button class="ghost" id="bk">Save backup file</button></div>`},
  settings(){const c=cfg(),a=c.active;return`<h2>Travel mode</h2><p class="hint">While on, quick adds are tagged to this trip and use this currency and split by default. The chips under the add box switch these too.</p>
   <div class="row"><label style="flex:1 1 100%">Trip name<input id="at" value="${esc(a.trip)}"></label></div>
@@ -277,7 +281,11 @@ const B={
  sync(){const out=$('#out');
   $('#cp').onclick=async()=>{const code=exportCode();out.value=code;try{await navigator.clipboard.writeText(code);toast('Sync code copied.')}catch(e){out.focus();out.select();toast('Select the code below and copy it.')}};
   $('#sh')&&($('#sh').onclick=()=>navigator.share({title:'Spend sync',text:exportCode()}).catch(()=>{}));
-  $('#imp').onclick=async()=>{try{const r=await importCode($('#in').value);toast(r)}catch(e){toast(esc(e.message))}};
+  const imp=async txt=>{try{toast(esc(await importCode(txt)))}catch(e){toast(esc(e.message))}};
+  $('#imp').onclick=()=>imp($('#in').value);
+  $('#pst').onclick=async()=>{let txt;try{txt=await navigator.clipboard.readText()}catch(e){$('#in').focus();toast('This browser blocked reading the clipboard. Paste into the box instead.');return}await imp(txt)};
+  $('#fl').onclick=()=>$('#fi').click();
+  $('#fi').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(f)await imp(await f.text())};
   $('#bk').onclick=()=>{const blob=new Blob([backupCode()],{type:'text/plain'}),u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download='spend-backup-'+today()+'.txt';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),2000)}},
  settings(){$('#rf').onclick=refreshAll;$('#sv').onclick=()=>{const c=cfg(),fx={...c.fx};document.querySelectorAll('[data-fx]').forEach(i=>{if(+i.value>0)fx[i.dataset.fx]=+i.value});
   const w=$('#aw').value.split(',').map(s=>s.trim()).filter(Boolean),ppl=[...new Set([...$('#ppl').value.split(',').map(s=>s.trim()).filter(Boolean),...w])];
@@ -287,12 +295,16 @@ document.addEventListener('click',e=>{const b=e.target.closest('.mode button');i
  S.cfg={...S.cfg,active:a};persist();render()});
 
 // ---------- sync codes ----------
+// Compact form (from the tracker): "SPEND-SYNC Z1 <length> <deflate-raw, base64url>" of the format below. Full JSON got cut off by Android copy and paste.
 // Format: "SPEND-SYNC " + JSON {v:1, src:"phone"|"main", at, full?, tx:[{id,...,u}], del:{id:deletedAtMs}, cfg?}
 const clean=t=>{const{p,synced,...r}=t;return r};
 function exportCode(){return'SPEND-SYNC '+JSON.stringify({v:1,src:'phone',at:Date.now(),tx:TX().filter(t=>t.p).map(clean),del:S.del})}
 function backupCode(){return'SPEND-SYNC '+JSON.stringify({v:1,src:'phone-backup',at:Date.now(),tx:TX(),del:S.del,cfg:S.cfg,base:S.base})}
-function decodeCode(txt){const i=txt.indexOf('{');if(i<0)throw Error('That doesn’t look like a sync code.');let o;try{o=JSON.parse(txt.slice(i,txt.lastIndexOf('}')+1))}catch(e){throw Error('The code is incomplete. Copy it again in full.')}if(!o||o.v!==1||!Array.isArray(o.tx))throw Error('That doesn’t look like a sync code.');return o}
-async function importCode(txt){const o=decodeCode(txt);
+async function inflate(b64){const bin=Uint8Array.from(atob(b64.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));return new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text()}
+async function decodeCode(txt){const z=txt.match(/SPEND-SYNC\s+Z1\s+(\d+)\s+([\s\S]*)/);
+ if(z){const n=+z[1],b=z[2].replace(/\s+/g,'');if(b.length<n)throw Error(`Only ${b.length} of ${n} characters arrived. Use the tracker’s Save file for phone, then Load from file here.`);try{txt=await inflate(b.slice(0,n))}catch(e){throw Error('The code was damaged while copying. Copy it again.')}}
+ const i=txt.indexOf('{');if(i<0)throw Error('That doesn’t look like a sync code.');let o;try{o=JSON.parse(txt.slice(i,txt.lastIndexOf('}')+1))}catch(e){throw Error('The code is incomplete. Copy it again in full.')}if(!o||o.v!==1||!Array.isArray(o.tx))throw Error('That doesn’t look like a sync code.');return o}
+async function importCode(txt){const o=await decodeCode(txt);
  if(o.src==='phone-backup'){if(!confirm('Replace everything on this phone with this backup?'))return'Nothing changed.';S={tx:Object.fromEntries(o.tx.map(t=>[t.id,t])),del:o.del||{},cfg:o.cfg||{},base:o.base||0};persist();render();return`Backup loaded: ${o.tx.length} entries.`}
  if(o.src==='main')return applyMain(o);
  // a phone code (e.g. from another phone): merge newer entries
@@ -304,21 +316,19 @@ function applyMain(o){const snap=Object.fromEntries(o.tx.map(t=>[t.id,t])),next=
  S.tx=next;S.del=del;S.base=o.at||Date.now();if(o.cfg){S.cfg={...S.cfg,fx:{...cfg().fx,...(o.cfg.fx||{})},people:[...new Set([...(cfg().people),...(o.cfg.people||[])])]}}
  persist();render();return`Loaded ${o.tx.length} entries from your tracker${kept?`, kept ${kept} unsynced phone change${kept===1?'':'s'}`:''}.`}
 async function fromLink(){const h=location.hash;if(!h.startsWith('#sync='))return;history.replaceState(null,'',location.pathname+'#recent');
- try{const b=h.slice(6).replace(/-/g,'+').replace(/_/g,'/'),bin=Uint8Array.from(atob(b),c=>c.charCodeAt(0));
-  const txt=await new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
-  toast(applyMain(decodeCode(txt)))}catch(e){toast('Could not read the data in that link: '+esc(e.message))}}
+ try{toast(applyMain(await decodeCode(await inflate(h.slice(6)))))}catch(e){toast('Could not read the data in that link: '+esc(e.message))}}
 
 // ---------- offline + storage ----------
 function net(){$('#net').textContent=navigator.onLine?'Saved on this phone':'Offline · saved on this phone'}
 addEventListener('online',net);addEventListener('offline',net);net();
-addEventListener('hashchange',render);
+addEventListener('hashchange',()=>{if(location.hash.startsWith('#sync='))fromLink();else render()});
 if('serviceWorker'in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 (async()=>{try{if(navigator.storage&&navigator.storage.persist){const p=await navigator.storage.persisted()||await navigator.storage.persist();storageNote=p?'protected from automatic cleanup':'may be cleared if the phone runs low on space; keep a backup'}else storageNote='local'}catch(e){storageNote='local'}if(route()==='settings')render()})();
 // 2026-12-19: Al added Anthony and Derek as people for the Asia trip.
 persist();
 (()=>{if(S.cfg.mig19)return;const ppl=S.cfg.people||[];S.cfg={...S.cfg,mig19:1,people:[...new Set([...ppl,'Anthony','Derek'])]};persist()})();
 // ---------- refresh rates + app update (online only) ----------
-const APPV='2026-12-22.1';
+const APPV='2026-12-31.1';
 const RATE_SRC=[['https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.json',j=>({d:j.date,r:j.usd})],
  ['https://latest.currency-api.pages.dev/v1/currencies/usd.json',j=>({d:j.date,r:j.usd})],
  ['https://open.er-api.com/v6/latest/USD',j=>({d:(j.time_last_update_utc||'').slice(5,16),r:Object.fromEntries(Object.entries(j.rates||{}).map(([k,v])=>[k.toLowerCase(),v]))})]];
